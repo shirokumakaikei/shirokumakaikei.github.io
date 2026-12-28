@@ -387,10 +387,11 @@ function inboxItems({ pulls, ops, watch, design, social, outbox, runs }) {
   // 承認済みで公開の枠に入った note(本社の outbox。下書きの登録はサーバーPCが毎朝6:00)
   for (const m of (outbox || []).filter((m) => m.channel === "note" && !m.published_at && !overdueSlug.has(`note/${m.slug}`))) {
     const pd = m.planned_date || "", pt = m.planned_time || "";
-    const base = { kind: "draft", chip: `${chName("note")}・公開待ち${m.posted_at ? "・下書き登録済み" : ""}`, t: m.title || m.slug,
-                   open: () => toast(m.posted_at ? "note の下書き一覧から開いて公開してください(予約投稿でもよい)" : "サーバーPCが毎朝6:00に note へ下書きを登録します") };
-    if (!m.posted_at && (!pd || pd > today)) items.push({ ...base, sect: "wait", m: line(pd, pt, "公開予定", "note への下書き登録待ち(サーバーPCが毎朝6:00)") });
-    else if (!m.posted_at) items.push({ ...base, sect: "todo", due: dueKey(pd, pt), m: line(pd, pt, "公開予定", "下書きがまだ登録されていません。note に手で下書きを作って公開する") });
+    const reg = m.posted_at || m.registered_at;  // registered_at はサーバーPC の別の登録スクリプトが付ける印
+    const base = { kind: "draft", chip: `${chName("note")}・公開待ち${reg ? "・下書き登録済み" : ""}`, t: m.title || m.slug,
+                   open: () => toast(reg ? "note の下書き一覧から開いて公開してください(予約投稿でもよい)" : "サーバーPCが毎朝6:00に note へ下書きを登録します") };
+    if (!reg && (!pd || pd > today)) items.push({ ...base, sect: "wait", m: line(pd, pt, "公開予定", "note への下書き登録待ち(サーバーPCが毎朝6:00)") });
+    else if (!reg) items.push({ ...base, sect: "todo", due: dueKey(pd, pt), m: line(pd, pt, "公開予定", "下書きがまだ登録されていません。note に手で下書きを作って公開する") });
     else if (pd && pd > today) items.push({ ...base, sect: "wait", m: line(pd, pt, "公開予定", "公開予定日前(当日に要対応へ移ります)") });
     else items.push({ ...base, sect: "todo", due: dueKey(pd, pt), m: line(pd, pt, "公開予定", "note で公開する(予約投稿でもよい)") });
   }
