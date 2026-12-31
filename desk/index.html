@@ -215,8 +215,9 @@ async function gh(path, opts = {}) {
   return res.status === 204 ? null : res.json();
 }
 const R = `/repos/${OFFICE}`;
-const getFile = async (path, ref, repo = OFFICE) => {
-  const j = await gh(`/repos/${repo}/contents/${path}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`);
+const getFile = async (path, ref, repo = OFFICE, fresh = false) => {
+  // fresh: ブラウザのキャッシュ(最大60秒)を使わない。書き換える直前に読むときは古い版を読むと 409 になる
+  const j = await gh(`/repos/${repo}/contents/${path}${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`, fresh ? { cache: "no-store" } : {});
   return { text: b64decode(j.content), sha: j.sha };
 };
 const putFile = (path, text, sha, message, branch) =>
@@ -657,16 +658,27 @@ async function photoJpegB64(file) {
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", 0.9).split(",")[1];
 }
-// 撮影指示のファイルを、取り直してから書き換える(本社の Actions と同時に書いたら、取り直して3回まで)
-async function updatePhotos(ctx, fn, msg) {
+// 撮影指示のファイルを、取り直してから書き換える。同じファイルへの書き込みは1つずつ順番に(2026-12-31。図を続けて承認すると、
+// 2つ目が1つ目の書き込み前の版を読んで 409 になっていた)。本社の Actions と同時に書いたら、少し待って取り直して5回まで
+const photoQueue = {};
+function updatePhotos(ctx, fn, msg) {
   const path = photoManifestPath(ctx.ch, ctx.slug);
-  for (let i = 0; i < 3; i++) {
-    const f = await getFile(path, ctx.ref);
-    const man = JSON.parse(f.text);
-    fn(man);
-    try { await putFile(path, JSON.stringify(man, null, 1) + "\n", f.sha, msg, ctx.ref); return man; }
-    catch (e) { if (!/409|422|sha|match/i.test(e.message) || i === 2) throw e; }
-  }
+  const key = `${ctx.ref}:${path}`;
+  const run = async () => {
+    for (let i = 0; i < 5; i++) {
+      const f = await getFile(path, ctx.ref, OFFICE, true);
+      const man = JSON.parse(f.text);
+      fn(man);
+      try { await putFile(path, JSON.stringify(man, null, 1) + "\n", f.sha, msg, ctx.ref); return man; }
+      catch (e) {
+        if (!/409|422|sha|match/i.test(e.message) || i === 4) throw e;
+        await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+      }
+    }
+  };
+  const p = (photoQueue[key] || Promise.resolve()).catch(() => {}).then(run);
+  photoQueue[key] = p;
+  return p;
 }
 // ライブラリから選んだ写真(library/photos/...)は main にある。それ以外は下書きのブランチ
 const photoRef = (ctx, file) => (String(file).startsWith("library/") ? "main" : ctx.ref);
